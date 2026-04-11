@@ -22,7 +22,7 @@ The human brain forgets information at an exponential rate. SecondBrain counters
 - **Stability Factor ($S$)**: Every time you revise, the "Stability" of that memory increases. 
 - **The Formula**: We calculate your current retention strength using:
   $$Retention = e^{-t / S}$$
-  *(where $t$ is time elapsed and $S$ increases from 1 to 14 days with each review)*.
+  *(where t is time elapsed and S increases from 1 to 14 days with each review)*.
 - **The Schedule**: SecondBrain schedules reviews at increasing intervals:
   - **Level 1**: After 1 Day
   - **Level 2**: After 3 Days

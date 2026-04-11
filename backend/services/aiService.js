@@ -2,7 +2,7 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 require("dotenv").config();
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
+const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
 /**
  * Delay helper
@@ -114,27 +114,39 @@ Write ONLY the answer, nothing else. No headings, no markdown.`;
  * Process notes SEQUENTIALLY with delays between each API call
  */
 /**
- * Process notes IN PARALLEL for maximum speed
+ * Process notes WITH STAGGERED PARALLELISM
+ * Starts tasks 2 seconds apart to stay under concurrency limits
  */
 async function processNotes(text, title) {
-  console.log(`🧠 Starting parallel AI processing for "${title}"...`);
+  console.log(`🧠 Starting staggered AI processing for "${title}"...`);
 
   // Truncate long text to save tokens and time
   const truncatedText = text.length > 4000 ? text.substring(0, 4000) : text;
 
   try {
-    // Start all AI tasks at once
+    // Start tasks with slight delays to avoid immediate 429
+    const summaryPromise = generateSummary(truncatedText);
+    await delay(2000);
+    const keyPointsPromise = generateKeyPoints(truncatedText);
+    await delay(2000);
+    const twoMarkPromise = generateSingleAnswer(truncatedText, title, 2);
+    await delay(2000);
+    const fiveMarkPromise = generateSingleAnswer(truncatedText, title, 5);
+    await delay(2000);
+    const tenMarkPromise = generateSingleAnswer(truncatedText, title, 10);
+
+    // Wait for all to complete
     const [summary, keyPoints, twoMark, fiveMark, tenMark] = await Promise.all([
-      generateSummary(truncatedText),
-      generateKeyPoints(truncatedText),
-      generateSingleAnswer(truncatedText, title, 2),
-      generateSingleAnswer(truncatedText, title, 5),
-      generateSingleAnswer(truncatedText, title, 10),
+      summaryPromise,
+      keyPointsPromise,
+      twoMarkPromise,
+      fiveMarkPromise,
+      tenMarkPromise,
     ]);
 
     const answers = { twoMark, fiveMark, tenMark };
 
-    console.log(`🎉 Parallel AI processing complete for "${title}"`);
+    console.log(`🎉 Staggered AI processing complete for "${title}"`);
     return { summary, keyPoints, answers };
   } catch (err) {
     console.error("Critical AI Processing Error:", err.message);

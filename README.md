@@ -30,8 +30,8 @@ The human brain forgets information at an exponential rate. SecondBrain counters
   - **Level 4**: After 14 Days (Mastered!)
 
 ### The AI Engine (Google Gemini)
-The project uses the **Gemini 2.5 Flash-Lite** model to ensure lightning-fast processing while staying within free tier quotas. 
-- **Sequential Processing**: Tasks are queued with semantic delays to avoid rate limits.
+The project uses the **Gemini 2.5 Flash** model to ensure lightning-fast processing while staying within free tier quotas. 
+- **Sequential Processing**: Tasks are consolidated into a single pass to stay within rate limits.
 - **AI Tutor**: The grading engine doesn't just check keywords; it understands the *intent* of your answers compared to your source notes.
 
 ---
@@ -79,6 +79,15 @@ npm run dev
 ```
 
 The app will be running at `http://localhost:5173`.
+
+---
+
+## 🌐 Deployment Notes
+
+> [!WARNING]
+> **Render Free Tier Inactivity**: Since the backend is hosted on Render's free tier, the instance will spin down after some time of inactivity. 
+> - If you encounter a **Timeout Error** or **AI Summary Error** on the first try, the server is likely waking up. 
+> - If it stays stuck, you may need to manually click **"Manual Deploy"** in the Render dashboard to restart the AI service.
 
 ---
 

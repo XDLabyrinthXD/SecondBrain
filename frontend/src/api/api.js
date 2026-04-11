@@ -1,6 +1,14 @@
-import axios from "axios";
+const getApiBase = () => {
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (!envUrl) return "http://localhost:5000/api";
+  
+  // Ensure the URL ends with /api
+  return envUrl.endsWith("/api") ? envUrl : `${envUrl}/api`;
+};
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const API_BASE = getApiBase();
+
+console.log("🔗 SecondBrain API initialized at:", API_BASE);
 
 const api = axios.create({
   baseURL: API_BASE,

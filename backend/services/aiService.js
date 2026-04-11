@@ -2,7 +2,8 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 require("dotenv").config();
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
+// Use Gemini 2.5 Flash as per April 2026 Free Tier requirements
+const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
 /**
  * Delay helper
@@ -12,20 +13,32 @@ function delay(ms) {
 }
 
 /**
- * Call Gemini with retry logic for rate limits
+ * Call Gemini with retry logic for rate limits and fetch errors
  */
-async function callWithRetry(prompt, maxRetries = 3) {
+async function callWithRetry(prompt, maxRetries = 4) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       const result = await model.generateContent(prompt);
       return result.response.text().trim();
     } catch (err) {
-      const isRateLimit = err.message?.includes("429") || err.message?.includes("quota");
-      if (isRateLimit && attempt < maxRetries) {
-        const waitTime = attempt * 10000; // 10s, 20s, 30s
-        console.log(`  ⏳ Rate limited, retrying in ${waitTime / 1000}s (attempt ${attempt}/${maxRetries})...`);
+      const errText = err.message?.toLowerCase() || "";
+      // Catch rate limits, quota issues, and even generic fetch failures
+      const isRetryable = 
+        errText.includes("429") || 
+        errText.includes("quota") || 
+        errText.includes("rate limit") ||
+        errText.includes("fetch") || 
+        errText.includes("network") ||
+        errText.includes("econnreset");
+      
+      if (isRetryable && attempt < maxRetries) {
+        // More aggressive backoff for free tier: 20s, 40s, 60s
+        const waitTime = attempt * 20000; 
+        console.log(`  ⏳ API busy or connection dropped, retrying in ${waitTime / 1000}s (attempt ${attempt}/${maxRetries})...`);
         await delay(waitTime);
       } else {
+        // Log detailed error before throwing
+        console.error("Gemini API Terminal Error Details:", err);
         throw err;
       }
     }
@@ -33,124 +46,61 @@ async function callWithRetry(prompt, maxRetries = 3) {
 }
 
 /**
- * Generate a concise summary from study notes
- */
-async function generateSummary(text) {
-  const prompt = `Summarize these study notes in under 200 words. Focus on core concepts and definitions. Use simple, clear language. Do NOT use any markdown formatting like ** or ##. Plain text only.
-
-Study Notes:
-${text}
-
-Provide ONLY the summary paragraph, nothing else.`;
-
-  try {
-    return await callWithRetry(prompt);
-  } catch (err) {
-    console.error("AI Summary Error:", err.message?.substring(0, 100));
-    return text.length > 500 ? text.substring(0, 500) + "..." : text;
-  }
-}
-
-/**
- * Extract key points from study notes
- */
-async function generateKeyPoints(text) {
-  const prompt = `Extract 5-7 key points from these study notes. Each point should be one clear sentence.
-
-Study Notes:
-${text}
-
-Return ONLY a JSON array of strings. Example: ["Point 1", "Point 2"]
-No markdown, no explanation, just the JSON array.`;
-
-  try {
-    const responseText = await callWithRetry(prompt);
-    const jsonMatch = responseText.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      return JSON.parse(jsonMatch[0]);
-    }
-    return responseText
-      .split("\n")
-      .filter((line) => line.trim())
-      .map((line) => line.replace(/^[-*•\d.)\s]+/, "").trim())
-      .filter((line) => line.length > 0)
-      .slice(0, 8);
-  } catch (err) {
-    console.error("AI Key Points Error:", err.message?.substring(0, 100));
-    return ["Key points could not be generated."];
-  }
-}
-
-/**
- * Generate exam answers for a specific mark format
- */
-async function generateSingleAnswer(text, title, marks) {
-  let instruction;
-  if (marks === 2) {
-    instruction = `Write a 2-mark exam answer (2-3 sentences, definition style) about "${title}" based on these notes. Be specific to the content. Plain text only, no markdown.`;
-  } else if (marks === 5) {
-    instruction = `Write a 5-mark exam answer about "${title}" based on these notes. Include: a definition, explanation, and 3-4 numbered key points. Be specific. Plain text only, no markdown.`;
-  } else {
-    instruction = `Write a 10-mark exam answer about "${title}" based on these notes. Include: Definition, Detailed explanation, Key characteristics (numbered 1-5), Applications or advantages, and a Conclusion. Be specific and comprehensive. Plain text only, no markdown.`;
-  }
-
-  const prompt = `${instruction}
-
-Study Notes:
-${text}
-
-Write ONLY the answer, nothing else. No headings, no markdown.`;
-
-  try {
-    const answer = await callWithRetry(prompt);
-    return answer.replace(/\*\*/g, "").replace(/##/g, "").replace(/# /g, "");
-  } catch (err) {
-    console.error(`AI ${marks}-Mark Answer Error:`, err.message?.substring(0, 100));
-    return `Answer generation failed due to rate limits. Please wait a minute and try re-uploading.`;
-  }
-}
-
-/**
- * Process notes SEQUENTIALLY with delays between each API call
+ * NEW: Consolidated processing in ONE call
  */
 async function processNotes(text, title) {
   console.log(`🧠 Starting AI processing for "${title}"...`);
 
-  // Truncate long text
-  const truncatedText = text.length > 4000 ? text.substring(0, 4000) : text;
+  // Truncate logic fix: Keep up to 12,000 characters (Gemini Flash can handle much more, but we stay safe)
+  const truncatedText = text.length > 12000 ? text.substring(0, 12000) + "... [truncated]" : text;
 
-  // Step 1: Summary
-  const summary = await generateSummary(truncatedText);
-  console.log(`  ✅ Summary done`);
+  const prompt = `You are an expert study assistant. I will provide study notes about "${title}". 
+  Your task is to analyze these notes and provide a structured JSON response.
 
-  await delay(5000); // 5s gap
+  Study Notes:
+  ${truncatedText}
 
-  // Step 2: Key Points
-  const keyPoints = await generateKeyPoints(truncatedText);
-  console.log(`  ✅ Key points done`);
+  Please generate exactly the following components in a single JSON object:
+  1. "summary": A concise paragraph (under 200 words) summarizing the core concepts. No markdown.
+  2. "keyPoints": An array of 5-7 clear, one-sentence bullet points.
+  3. "answers": An object containing:
+     - "twoMark": A 2-mark exam answer (2-3 sentences, definition style).
+     - "fiveMark": A 5-mark exam answer (definition + explanation + 3-4 key points).
+     - "tenMark": A 10-mark comprehensive exam answer (definition + detailed explanation + numbered characteristics + applications + conclusion).
 
-  await delay(5000); // 5s gap
+  IMPORTANT:
+  - DO NOT use markdown like **bold**, ## headers, or # lists. Use plain text only.
+  - Return ONLY the raw JSON object. No intro, no outro.
+  - Structure:
+  {
+    "summary": "...",
+    "keyPoints": ["...", "..."],
+    "answers": { "twoMark": "...", "fiveMark": "...", "tenMark": "..." }
+  }`;
 
-  // Step 3: 2-mark answer
-  const twoMark = await generateSingleAnswer(truncatedText, title, 2);
-  console.log(`  ✅ 2-mark answer done`);
-
-  await delay(5000);
-
-  // Step 4: 5-mark answer
-  const fiveMark = await generateSingleAnswer(truncatedText, title, 5);
-  console.log(`  ✅ 5-mark answer done`);
-
-  await delay(5000);
-
-  // Step 5: 10-mark answer
-  const tenMark = await generateSingleAnswer(truncatedText, title, 10);
-  console.log(`  ✅ 10-mark answer done`);
-
-  const answers = { twoMark, fiveMark, tenMark };
-
-  console.log(`🎉 AI processing complete for "${title}"`);
-  return { summary, keyPoints, answers };
+  try {
+    const responseText = await callWithRetry(prompt);
+    // Find JSON in response (in case AI adds triple backticks)
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error("Could not parse AI response as JSON");
+    
+    const result = JSON.parse(jsonMatch[0]);
+    console.log(`🎉 AI processing complete for "${title}" in a single pass`);
+    return result;
+  } catch (err) {
+    console.error(`AI Processing Error for "${title}":`, err.message?.substring(0, 100));
+    
+    // Graceful fallback
+    return {
+      summary: text.substring(0, 300) + "...",
+      keyPoints: ["Could not generate key points due to API limits."],
+      answers: {
+        twoMark: "Answer generation failed.",
+        fiveMark: "Answer generation failed.",
+        tenMark: "Answer generation failed."
+      }
+    };
+  }
 }
 
 /**
@@ -161,7 +111,7 @@ async function generateQuiz(text, title) {
   The questions should test deep understanding, not just definitions.
 
   Study Notes:
-  ${text}
+  ${text.substring(0, 8000)}
 
   Return ONLY a JSON array of objects. Example:
   [
@@ -190,7 +140,7 @@ async function gradeQuiz(questions, userAnswers, text) {
   const prompt = `You are an AI tutor. Grade these student answers based ONLY on the provided study notes.
   
   Source Notes:
-  ${text}
+  ${text.substring(0, 8000)}
 
   Questions & Student Answers:
   ${JSON.stringify(questions.map((q, i) => ({ q: q.question, a: userAnswers[i] })))}
@@ -223,9 +173,6 @@ async function gradeQuiz(questions, userAnswers, text) {
 }
 
 module.exports = {
-  generateSummary,
-  generateKeyPoints,
-  generateSingleAnswer,
   processNotes,
   generateQuiz,
   gradeQuiz,

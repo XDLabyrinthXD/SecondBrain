@@ -111,46 +111,71 @@ Write ONLY the answer, nothing else. No headings, no markdown.`;
 }
 
 /**
- * Process notes SEQUENTIALLY with delays between each API call
- */
-/**
- * Process notes WITH STAGGERED PARALLELISM
- * Starts tasks 2 seconds apart to stay under concurrency limits
+ * Process notes using a single "Master Prompt" to avoid rate limits
+ * and improve consistency/speed.
  */
 async function processNotes(text, title) {
-  console.log(`🧠 Starting staggered AI processing for "${title}"...`);
+  console.log(`🧠 Starting consolidated AI processing for "${title}"...`);
 
-  // Truncate long text to save tokens and time
-  const truncatedText = text.length > 4000 ? text.substring(0, 4000) : text;
+  // Truncate long text to save tokens
+  const truncatedText = text.length > 5000 ? text.substring(0, 5000) : text;
+
+  const prompt = `Act as an expert academic tutor. Analyze the following study notes and generate a comprehensive study guide.
+  
+  Study Notes:
+  "${truncatedText}"
+  
+  Title: "${title}"
+  
+  Requirements:
+  1. SUMMARY: A concise summary of the notes (under 200 words).
+  2. KEY_POINTS: A list of 5-7 core concepts or definitions as single sentences.
+  3. TWO_MARK: A 2-mark exam answer (2-3 sentences, definition style).
+  4. FIVE_MARK: A 5-mark exam answer (Definition, explanation, and numbered key points).
+  5. TEN_MARK: A 10-mark exam answer (Detailed explanation, numbered characteristics, applications, and conclusion).
+
+  IMPORTANT: 
+  - Do NOT use markdown formatting like ** or ## in the final text strings. 
+  - Use plain text for all content.
+  - Return ONLY a JSON object with exactly these keys: "summary", "keyPoints", "twoMark", "fiveMark", "tenMark".
+  - keyPoints must be an array of strings. Others are plain strings.
+  
+  Return the RAW JSON only.`;
 
   try {
-    // Start tasks with slight delays to avoid immediate 429
-    const summaryPromise = generateSummary(truncatedText);
-    await delay(2000);
-    const keyPointsPromise = generateKeyPoints(truncatedText);
-    await delay(2000);
-    const twoMarkPromise = generateSingleAnswer(truncatedText, title, 2);
-    await delay(2000);
-    const fiveMarkPromise = generateSingleAnswer(truncatedText, title, 5);
-    await delay(2000);
-    const tenMarkPromise = generateSingleAnswer(truncatedText, title, 10);
+    const responseText = await callWithRetry(prompt);
+    
+    // Attempt to extract JSON from the response (in case AI adds markdown wrappers)
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error("AI did not return valid JSON");
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    // Validate and fall back if fields are missing
+    const result = {
+      summary: parsed.summary || "Summary generation failed.",
+      keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints : ["Key points unavailable."],
+      answers: {
+        twoMark: parsed.twoMark || "Generation failed.",
+        fiveMark: parsed.fiveMark || "Generation failed.",
+        tenMark: parsed.tenMark || "Generation failed."
+      }
+    };
 
-    // Wait for all to complete
-    const [summary, keyPoints, twoMark, fiveMark, tenMark] = await Promise.all([
-      summaryPromise,
-      keyPointsPromise,
-      twoMarkPromise,
-      fiveMarkPromise,
-      tenMarkPromise,
-    ]);
-
-    const answers = { twoMark, fiveMark, tenMark };
-
-    console.log(`🎉 Staggered AI processing complete for "${title}"`);
-    return { summary, keyPoints, answers };
+    console.log(`🎉 Consolidated AI processing complete for "${title}"`);
+    return result;
   } catch (err) {
-    console.error("Critical AI Processing Error:", err.message);
-    throw err;
+    console.error("Master Prompt Processing Error:", err.message);
+    // Fallback if the whole thing fails
+    return {
+      summary: "AI processing failed due to service limits. Please try again in 1 minute.",
+      keyPoints: ["Service temporarily unavailable."],
+      answers: {
+        twoMark: "Generation failed.",
+        fiveMark: "Generation failed.",
+        tenMark: "Generation failed."
+      }
+    };
   }
 }
 

@@ -113,44 +113,33 @@ Write ONLY the answer, nothing else. No headings, no markdown.`;
 /**
  * Process notes SEQUENTIALLY with delays between each API call
  */
+/**
+ * Process notes IN PARALLEL for maximum speed
+ */
 async function processNotes(text, title) {
-  console.log(`🧠 Starting AI processing for "${title}"...`);
+  console.log(`🧠 Starting parallel AI processing for "${title}"...`);
 
-  // Truncate long text
+  // Truncate long text to save tokens and time
   const truncatedText = text.length > 4000 ? text.substring(0, 4000) : text;
 
-  // Step 1: Summary
-  const summary = await generateSummary(truncatedText);
-  console.log(`  ✅ Summary done`);
+  try {
+    // Start all AI tasks at once
+    const [summary, keyPoints, twoMark, fiveMark, tenMark] = await Promise.all([
+      generateSummary(truncatedText),
+      generateKeyPoints(truncatedText),
+      generateSingleAnswer(truncatedText, title, 2),
+      generateSingleAnswer(truncatedText, title, 5),
+      generateSingleAnswer(truncatedText, title, 10),
+    ]);
 
-  await delay(5000); // 5s gap
+    const answers = { twoMark, fiveMark, tenMark };
 
-  // Step 2: Key Points
-  const keyPoints = await generateKeyPoints(truncatedText);
-  console.log(`  ✅ Key points done`);
-
-  await delay(5000); // 5s gap
-
-  // Step 3: 2-mark answer
-  const twoMark = await generateSingleAnswer(truncatedText, title, 2);
-  console.log(`  ✅ 2-mark answer done`);
-
-  await delay(5000);
-
-  // Step 4: 5-mark answer
-  const fiveMark = await generateSingleAnswer(truncatedText, title, 5);
-  console.log(`  ✅ 5-mark answer done`);
-
-  await delay(5000);
-
-  // Step 5: 10-mark answer
-  const tenMark = await generateSingleAnswer(truncatedText, title, 10);
-  console.log(`  ✅ 10-mark answer done`);
-
-  const answers = { twoMark, fiveMark, tenMark };
-
-  console.log(`🎉 AI processing complete for "${title}"`);
-  return { summary, keyPoints, answers };
+    console.log(`🎉 Parallel AI processing complete for "${title}"`);
+    return { summary, keyPoints, answers };
+  } catch (err) {
+    console.error("Critical AI Processing Error:", err.message);
+    throw err;
+  }
 }
 
 /**

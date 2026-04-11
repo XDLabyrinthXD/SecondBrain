@@ -1,3 +1,5 @@
+import axios from "axios";
+
 const getApiBase = () => {
   const envUrl = import.meta.env.VITE_API_URL;
   if (!envUrl) return "http://localhost:5000/api";

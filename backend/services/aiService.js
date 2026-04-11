@@ -2,7 +2,7 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 require("dotenv").config();
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
 
 /**
  * Delay helper
@@ -111,72 +111,46 @@ Write ONLY the answer, nothing else. No headings, no markdown.`;
 }
 
 /**
- * Process notes using a single "Master Prompt" to avoid rate limits
- * and improve consistency/speed.
+ * Process notes SEQUENTIALLY with delays between each API call
  */
 async function processNotes(text, title) {
-  console.log(`🧠 Starting consolidated AI processing for "${title}"...`);
+  console.log(`🧠 Starting AI processing for "${title}"...`);
 
-  // Truncate long text to save tokens
-  const truncatedText = text.length > 5000 ? text.substring(0, 5000) : text;
+  // Truncate long text
+  const truncatedText = text.length > 4000 ? text.substring(0, 4000) : text;
 
-  const prompt = `Act as an expert academic tutor. Analyze the following study notes and generate a comprehensive study guide.
-  
-  Study Notes:
-  "${truncatedText}"
-  
-  Title: "${title}"
-  
-  Requirements:
-  1. SUMMARY: A concise summary of the notes (under 200 words).
-  2. KEY_POINTS: A list of 5-7 core concepts or definitions as single sentences.
-  3. TWO_MARK: A 2-mark exam answer (2-3 sentences, definition style).
-  4. FIVE_MARK: A 5-mark exam answer (Definition, explanation, and numbered key points).
-  5. TEN_MARK: A 10-mark exam answer (Detailed explanation, numbered characteristics, applications, and conclusion).
+  // Step 1: Summary
+  const summary = await generateSummary(truncatedText);
+  console.log(`  ✅ Summary done`);
 
-  IMPORTANT: 
-  - Do NOT use markdown formatting like ** or ## in the final text strings. 
-  - Use plain text for all content.
-  - Return ONLY a JSON object with exactly these keys: "summary", "keyPoints", "twoMark", "fiveMark", "tenMark".
-  - keyPoints must be an array of strings. Others are plain strings.
-  
-  Return the RAW JSON only.`;
+  await delay(5000); // 5s gap
 
-  try {
-    const responseText = await callWithRetry(prompt);
-    
-    // Attempt to extract JSON from the response (in case AI adds markdown wrappers)
-    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error("AI did not return valid JSON");
-    
-    const parsed = JSON.parse(jsonMatch[0]);
-    
-    // Validate and fall back if fields are missing
-    const result = {
-      summary: parsed.summary || "Summary generation failed.",
-      keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints : ["Key points unavailable."],
-      answers: {
-        twoMark: parsed.twoMark || "Generation failed.",
-        fiveMark: parsed.fiveMark || "Generation failed.",
-        tenMark: parsed.tenMark || "Generation failed."
-      }
-    };
+  // Step 2: Key Points
+  const keyPoints = await generateKeyPoints(truncatedText);
+  console.log(`  ✅ Key points done`);
 
-    console.log(`🎉 Consolidated AI processing complete for "${title}"`);
-    return result;
-  } catch (err) {
-    console.error("Master Prompt Processing Error:", err.message);
-    // Fallback if the whole thing fails
-    return {
-      summary: "AI processing failed due to service limits. Please try again in 1 minute.",
-      keyPoints: ["Service temporarily unavailable."],
-      answers: {
-        twoMark: "Generation failed.",
-        fiveMark: "Generation failed.",
-        tenMark: "Generation failed."
-      }
-    };
-  }
+  await delay(5000); // 5s gap
+
+  // Step 3: 2-mark answer
+  const twoMark = await generateSingleAnswer(truncatedText, title, 2);
+  console.log(`  ✅ 2-mark answer done`);
+
+  await delay(5000);
+
+  // Step 4: 5-mark answer
+  const fiveMark = await generateSingleAnswer(truncatedText, title, 5);
+  console.log(`  ✅ 5-mark answer done`);
+
+  await delay(5000);
+
+  // Step 5: 10-mark answer
+  const tenMark = await generateSingleAnswer(truncatedText, title, 10);
+  console.log(`  ✅ 10-mark answer done`);
+
+  const answers = { twoMark, fiveMark, tenMark };
+
+  console.log(`🎉 AI processing complete for "${title}"`);
+  return { summary, keyPoints, answers };
 }
 
 /**

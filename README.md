@@ -110,7 +110,4 @@ SecondBrain/
 
 ---
 
-## 🏆 Hackathon Submission Notes
-This project was built for a solo hackathon with a focus on **Real-World Impact**. By focusing on actual memory science (Ebbinghaus) rather than just "chatting with documents," SecondBrain provides a tangible tool for academic success.
 
-**Developed by Antigravity (Powered by Google DeepMind)** 🚀
